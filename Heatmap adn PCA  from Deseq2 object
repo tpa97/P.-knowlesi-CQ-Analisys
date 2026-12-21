@@ -1,0 +1,157 @@
+library(DESeq2)
+library(tidyverse)
+library(pheatmap)
+
+norm_counts <- counts( your_object, normalized = TRUE)
+norm_df <- as.data.frame(norm_counts)
+norm_df$gene <- rownames(norm_df)
+
+metadata <- as.data.frame(colData(your_object))
+colData(your_object)$condition <- factor(
+  colData(your_object)$condition,
+  levels = c("G", "7D", "14D", "21D", "27D", "5Dsd") # your samples here
+)
+
+mean_by_condition <- long %>%
+  group_by(gene, condition) %>%
+  summarise(mean_expr = mean(expr), .groups="drop")
+
+heatmap_mat <- mean_by_condition %>%
+  pivot_wider(names_from = condition, values_from = mean_expr) %>%
+  column_to_rownames("gene") %>%
+  as.matrix()
+
+heatmap_mat_filt <- heatmap_mat[rownames(heatmap_mat) %in% genes_interest, ]
+heatmap_z <- t(scale(t(heatmap_mat_filt)))
+
+
+# Remove genes with zero variance
+
+heatmap_mat <- heatmap_mat[apply(heatmap_mat, 1, var, na.rm = TRUE) > 0, ]
+
+## Heatmap of genes interest
+genes_interest <- c(
+  "PKNH_0107600",  # crt
+  "PKNH_1312700",  # hsp70
+  "PKNH_1009900",  # mdr1
+  "PKNH_0509600",  # dhfr
+  "PKNH_1350200",  # ap2-g
+  "PKNH_1441700"   # ap2-g2
+)
+heatmap_mat_filt <- heatmap_mat[rownames(heatmap_mat) %in% genes_interest, ]
+rownames(heatmap_mat_filt)
+heatmap_z <- t(scale(t(heatmap_mat_filt)))
+
+pheatmap(
+  heatmap_z,
+  color = colorRampPalette(c("white","grey","purple"))(100),
+  cluster_rows = FALSE,   # não cluster porque são genes conhecidos
+  cluster_cols = FALSE,
+  annotation_col = annotation_col,
+  annotation_colors = ann_colors,
+  fontsize_row = 12,
+  fontsize_col = 12,
+  border_color = NA,
+  main = "heatmap selected genes"
+)
+
+
+
+### PCA ###
+
+vsd <- vst(Your_object, blind = FALSE)
+plotPCA(vsd, intgroup = c("treatment", "stage"))
+
+res_CQ <- results(Your_object, contrast = c("treatment", "CQ", "control")) # conditions
+
+coldata$pca_group <- with(coldata, ifelse(
+  treatment == "control",
+  paste("control", stage, sep = "_"),
+  paste("CQ", condition, sep = "_")
+))
+
+coldata$pca_group
+
+colData(vsd)$pca_group <- coldata$pca_group
+plotPCA(vsd, intgroup = "pca_group")
+
+library(ggplot2)
+
+pca_data <- plotPCA(vsd, intgroup = "pca_group", returnData = TRUE)
+percentVar <- round(100 * attr(pca_data, "percentVar"))
+
+custom_colors <- c(
+  "control_ring"   = "#1B9E77",
+  "control_mixed"  = "#66C2A5",
+  "control_late"   = "#00441B",
+  
+  "CQ_7D"          = "#FFD92F",
+  "CQ_14D"         = "#E6AB02",
+  "CQ_21D"         = "#E31A1C",
+  "CQ_27D"         = "#A50F15",
+  
+  "CQ_5Dsd"        = "#7570B3"
+)
+
+ggplot(pca_data, aes(PC1, PC2, color = pca_group)) +
+  geom_point(size = 4) +
+  scale_color_manual(values = custom_colors) +
+  xlab(paste0("PC1: ", percentVar[1], "% variance")) +
+  ylab(paste0("PC2: ", percentVar[2], "% variance")) +
+  theme_classic() +
+  theme(
+    legend.title = element_blank(),
+    text = element_text(size = 12)
+  )
+
+  ## gene-based PCA analysis
+
+genes_interest <- c(
+  "PKNH_0107600",  # crt
+  "PKNH_1312700",  # hsp70
+  "PKNH_1009900",  # mdr1
+  "PKNH_0509600",  # dhfr
+  "PKNH_1350200",  # ap2-g
+  "PKNH_1441700"   # ap2-g2
+)
+
+
+expr_mat <- assay(vsd)[genes_interest, ]
+expr_mat
+
+library(tidyverse)
+
+expr_df <- as.data.frame(expr_mat) %>%
+  rownames_to_column("gene") %>%
+  pivot_longer(-gene, names_to = "sample", values_to = "expression") %>%
+  left_join(
+    coldata %>% rownames_to_column("sample"),
+    by = "sample"
+  )
+
+ggplot(expr_df,
+       aes(x = condition, y = expression, color = treatment)) +
+  geom_jitter(width = 0.2, size = 3) +
+  facet_wrap(~ gene, scales = "free_y") +
+  theme_classic() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "top"
+  )
+
+library(pheatmap)
+
+heat_mat <- expr_mat
+rownames(heat_mat) <- c("crt","hsp70","mdr1","dhfr","ap2-g","ap2-g2")
+
+annotation_col <- coldata[, c("treatment", "condition", "stage")]
+
+pheatmap(
+  heat_mat,
+  scale = "row",
+  annotation_col = annotation_col,
+  clustering_distance_rows = "correlation",
+  clustering_distance_cols = "correlation",
+  fontsize_row = 12
+)
+
