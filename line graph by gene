@@ -1,0 +1,107 @@
+library(DESeq2)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(tibble)
+
+# -----------------------------
+# 1. VST
+# -----------------------------
+vsd <- vst(Pk_bulk_noRing_noLate_conditionFixed, blind = FALSE)
+
+vst_mat <- assay(vsd)
+vst_df <- as.data.frame(vst_mat)
+vst_df$gene <- rownames(vst_df)
+
+# -----------------------------
+# 2. Metadata
+# -----------------------------
+metadata <- as.data.frame(colData(vsd))
+
+metadata$condition <- factor(
+  metadata$condition,
+  levels = c("G", "7D", "14D", "21D", "27D", "5Dsd")
+)
+
+# -----------------------------
+# 3. Genes of interest + names
+# -----------------------------
+gene_labels <- c(
+  "PKNH_0107600" = "crt",
+  "PKNH_1312700" = "hsp70",
+  "PKNH_1009900" = "mdr1",
+  "PKNH_0509600" = "dhfr",
+  "PKNH_1350200" = "ap2-g",
+  "PKNH_1441700" = "ap2-g2",
+  "PKNH_0609700" = "controle 1",
+  "PKNH_0202000" = "controle",
+  "PKNH_0312700" = "Serine"
+)
+
+genes_interest <- names(gene_labels)
+
+# -----------------------------
+# 4. Long format
+# -----------------------------
+long <- vst_df %>%
+  filter(gene %in% genes_interest) %>%
+  pivot_longer(
+    cols = -gene,
+    names_to = "sample",
+    values_to = "expression"
+  ) %>%
+  left_join(
+    metadata %>% rownames_to_column("sample"),
+    by = "sample"
+  ) %>%
+  mutate(
+    gene_name = gene_labels[gene]
+  )
+
+# -----------------------------
+# 5. Average by condition
+# -----------------------------
+mean_df <- long %>%
+  group_by(gene_name, condition) %>%
+  summarise(
+    mean_expr = mean(expression, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# -----------------------------
+# 6. Plot
+# -----------------------------
+
+# paleta Okabe-Ito (color-blind friendly)
+cb_palette <- c(
+  "ap2-g"     = "#E69F00",  # laranja
+  "ap2-g2"    = "#56B4E9",  # azul claro
+  "controle"  = "#000000",  # preto
+  "controle 1"= "#999999",  # cinza
+  "crt"       = "#009E73",  # verde
+  "dhfr"      = "#0072B2",  # azul escuro
+  "hsp70"     = "#D55E00",  # vermelho/laranja escuro
+  "mdr1"      = "#CC79A7",  # roxo
+  "Serine"    = "#F0E442"   # amarelo
+)
+
+ggplot(mean_df, aes(
+  x = condition,
+  y = mean_expr,
+  group = gene_name,
+  color = gene_name
+)) +
+  geom_line(size = 1.0) +
+  geom_point(size = 3) +
+  scale_color_manual(values = cb_palette) +
+  labs(
+    title = "Temporal gene expression dynamics under chloroquine pressure",
+    x = "Time of pressure  CQ",
+    y = "normalized expression (VST)",
+    color = "Gene"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    legend.position = "right"
+  )
