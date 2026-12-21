@@ -1,0 +1,273 @@
+##### Selecting a control gene, since we do not know whether serine might be altered or not.##### 
+
+library(DESeq2)
+library(ggplot2)
+Pk.bulk <- readRDS("your repository")
+# Normalized expression
+expr.norm <- counts(Pk.bulk, normalized = TRUE)
+
+# 1. Ensure alignment
+stopifnot(all(rownames(expr.norm) == rownames(Pk.bulk)))
+
+# 2. Select control samples
+control.samples <- rownames(colData(Pk.bulk))[
+colData(Pk.bulk)$treatment == "control"
+]
+
+expr.control <- expr.norm[, control.samples, drop = FALSE]
+dim(expr.control)
+
+# 3. Remove noise genes - based on variance...
+
+gene.var <- apply(expr.control, 1, var, na.rm = TRUE)
+gene.sum <- rowSums(expr.control, na.rm = TRUE)
+
+keep.genes <- gene.sum > 0 & gene.var > 0
+
+expr.control.filt <- expr.control[keep.genes, ]
+
+# 4. Define CRT as the comparative standard
+
+crt.gene <- "PKNH_0107600"
+stopifnot(crt.gene %in% rownames(expr.control.filt))
+
+crt.expr <- as.numeric(expr.control.filt[crt.gene, ])
+
+# 5. Gene-by-gene Spearman correlation (control)
+
+cor.results <- apply(expr.control.filt, 1, function(x) {
+cor(x, crt.expr, method = "spearman", use = "complete.obs")
+})
+
+cor.df <- data.frame(
+gene = names(cor.results),
+spearman_rho = cor.results,
+stringsAsFactors = FALSE
+)
+
+cor.df <- cor.df[!is.na(cor.df$spearman_rho), ]
+cor.df <- cor.df[order(-abs(cor.df$spearman_rho)), ]
+
+candidates <- subset(cor.df, abs(spearman_rho) >= 0.7) #Selects genes related to CRT
+
+# 6. Stable genes in the object - (treatment X control)
+
+res.list <- lapply(resultsNames(Pk.bulk)[-1], function(nm) { 
+results(Pk.bulk, name = nm)
+})
+names(res.list) <- resultsNames(Pk.bulk)[-1]
+
+stable.genes <- rownames(expr.norm)
+
+for (r in res.list) { 
+stable.genes <- intersect( 
+stable.genes, 
+rownames(r)[is.na(r$padj) | r$padj > 0.2] 
+)
+}
+
+# 7. cross correlation and stability
+
+final.candidates <- candidates[ 
+candidates$gene %in% stable.genes & 
+candidates$gene != crt.gene,
+]
+#Filtering for low variance in control - CRT X candidate genes - control
+
+control.var <- gene.var[names(gene.var) %in% final.candidates$gene]
+
+final.candidates$variance_control <- control.var[ 
+match(final.candidates$gene, names(control.var))
+]
+
+var.cutoff <- quantile(gene.var, 0.5, na.rm = TRUE)
+
+final.candidates <- final.candidates[ 
+final.candidates$variance_control < var.cutoff,
+]
+
+# 8. Charts - results
+
+top.genes <- head(final.candidates$gene, 3)
+
+for (g in top.genes) { 
+df.plot <- data.frame( 
+CRT = crt.expr, 
+Gene = as.numeric(expr.control.filt[g, ]) 
+) 
+
+p <- ggplot(df.plot, aes(CRT, Gene)) + 
+geom_point(size = 3) + 
+geom_smooth(method = "lm", se = FALSE) + 
+theme_minimal() + 
+labs( 
+title = paste("CRT vs", g, "(control)"), 
+x = "CRT normalized expression", 
+y = paste(g, "normalized expression") 
+) 
+
+print(p)
+}
+
+# 9. Heatmap
+
+heat.genes <- c(crt.gene, final.candidates$gene[1:min(5, nrow(final.candidates))])
+
+heat.data <- log2(expr.control.filt[heat.genes, ] + 1)
+
+pheatmap::pheatmap( 
+heat.data, 
+scale = "row", 
+clustering_distance_rows = "correlation", 
+main = "CRT and candidate genes (control)"
+)
+
+# 10. final table
+write.csv(final.candidates, 
+file = "CRT_like_reference_genes.csv", 
+row.names = FALSE)
+
+# 11. Stricter filtering
+
+final.candidates <- subset(final.candidates, abs(spearman_rho) >= 0.9)
+var.cutoff.strict <- quantile(gene.var, 0.25, na.rm = TRUE) # smallest variance (25%)
+
+final.candidates <- final.candidates[ 
+final.candidates$variance_control < var.cutoff.strict,
+]
+
+mean.expr.control <- rowMeans(expr.control.filt)
+
+final.candidates$mean_expr_control <- 
+mean.expr.control[match(final.candidates$gene, 
+names(mean.expr.control))]
+
+final.candidates <- subset(final.candidates, mean_expr_control > 50) # remove very low expression
+
+# 12. ranking of genes
+final.candidates <- final.candidates[ 
+order(-abs(final.candidates$spearman_rho)),
+]
+# 13. variance of 10%
+var.cutoff.strict <- quantile(gene.var, 0.1, na.rm = TRUE)
+
+final.candidates <- final.candidates[ 
+final.candidates$variance_control < var.cutoff.strict,
+]
+
+# 14. basal expression
+mean.expr.control <- rowMeans(expr.control.filt)
+
+final.candidates$mean_expr_control <- 
+mean.expr.control[match(final.candidates$gene, 
+names(mean.expr.control))]
+
+final.candidates <- subset( 
+final.candidates, 
+mean_expr_control >= quantile(mean.expr.control, 0.4)
+)
+# 15. sort from most relevant to least
+final.candidates <- final.candidates[ 
+order(-abs(final.candidates$spearman_rho)),
+]
+final.candidates$rank_crt_like <- seq_len(nrow(final.candidates))
+head(final.candidates)
+
+crt.gene %in% final.candidates$gene # certifies that the crt gene was excluded from the analysis.
+# 16. top 20 genes
+top20 <- final.candidates[1:20, ]
+top20
+
+library(ggplot2)
+
+ggplot(top20, 
+aes(x = reorder(gene, spearman_rho), 
+y = spearman_rho)) + 
+geom_bar(stat = "identity", fill = "purple") + 
+coord_flip() + 
+theme_minimal() + 
+labs( 
+title = "Top 20 genes with basal expressionCRT-like",
+x = "Gene",
+y = "Spearman correlation with CRT (control)"
+)
+
+# 17. Heatmap
+
+library(pheatmap)
+
+heat.genes <- c(crt.gene, top20$gene)
+
+heat.data <- log2(expr.control.filt[heat.genes, ] + 1)
+
+pheatmap(
+heat.data,
+scale = "row",
+clustering_distance_rows = "correlation",
+clustering_distance_cols = "correlation",
+main = "CRT and top 20 candidate genes (control)",
+fontsize_row = 8,
+fontsize_col = 9
+)
+
+# 18. Heatmap with all variables
+
+heat.all <- log2(expr.norm[heat.genes, ] + 1)
+
+pheatmap(
+heat.all,
+scale = "row",
+clustering_distance_rows = "correlation",
+clustering_distance_cols = "correlation",
+annotation_col = as.data.frame(colData(Pk.bulk)[, c("condition","treatment")]),
+main = "CRT and candidate genes across conditions"
+)
+
+# 19. Variance and mean of CRT in controls - G and WT
+
+crt.gene <- "PKNH_0107600"
+
+# 20. Variance of CRT in controls
+crt.var.control <- var(as.numeric(expr.control[crt.gene, ]))
+
+# 21. Mean expression of CRT in controls
+crt.mean.control <- mean(as.numeric(expr.control[crt.gene, ]))
+
+crt.var.control
+crt.mean.control
+
+# 22. Log2FC of CRT for all
+
+cq.contrasts <- c(
+"condition_5Dsd_vs_G",
+"condition_7D_vs_G",
+"condition_14D_vs_G",
+"condition_21D_vs_G",
+"condition_27D_vs_G"
+)
+
+crt.fc <- sapply(cq.contrasts, function(x) { 
+res <- results(Pk.bulk, name = x) 
+res[crt.gene, "log2FoldChange"]
+})
+
+crt.fc
+crt.max.abs.fc <- max(abs(crt.fc), na.rm = TRUE)
+crt.max.abs.fc
+
+resultsNames(Pk.bulk)
+
+res <- results(Pk.bulk, name = "condition_7D_vs_G")
+res["PKNH_0202000", c("log2FoldChange", "padj")]
+
+res <- results(Pk.bulk, name = "condition_14D_vs_G")
+res["PKNH_0202000", c("log2FoldChange", "padj")]
+
+res <- results(Pk.bulk, name = "condition_21D_vs_G")
+res["PKNH_0202000", c("log2FoldChange", "padj")]
+
+res <- results(Pk.bulk, name = "condition_27D_vs_G")
+res["PKNH_0202000", c("log2FoldChange", "padj")]
+
+res <- results(Pk.bulk, name = "condition_5Dsd_vs_G")
+res["PKNH_0202000", c("log2FoldChange", "padj")]
