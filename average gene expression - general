@@ -1,0 +1,285 @@
+# ------------- EXPRESSION AVERAGE ------------------#
+
+## 1. Packages
+
+library(DESeq2)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(pheatmap)
+library(tibble)
+
+## 2. Extraction of normalized counts
+
+norm_counts <- counts(
+  Pk_bulk_noRing_noLate_conditionFixed,
+  normalized = TRUE
+)
+
+norm_df <- as.data.frame(norm_counts)
+norm_df$gene <- rownames(norm_df)
+
+## 3. Long-form + metadata
+
+expr_long <- norm_df %>%
+  pivot_longer(
+    cols = -gene,
+    names_to = "sample",
+    values_to = "expression"
+  )
+
+metadata <- as.data.frame(colData(Pk_bulk_noRing_noLate_conditionFixed))
+metadata$sample <- rownames(metadata)
+
+expr_df <- expr_long %>%
+  left_join(metadata, by = "sample")
+
+
+## 4. Control mean (G in my case)
+
+control_mean <- expr_df %>%
+  filter(condition == "G") %>%
+  group_by(gene) %>%
+  summarise(
+    mean_control_expr = mean(expression, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+
+## 5. Fold change and log2FC vs control
+
+expr_fc <- expr_df %>%
+  left_join(control_mean, by = "gene") %>%
+  mutate(
+    fold_change_vs_G = expression / mean_control_expr,
+    log2FC = log2(fold_change_vs_G)
+  )
+
+
+## 6.  CQ Conditions definition
+
+cq_conditions <- c("7D", "14D", "21D", "27D", "5Dsd")
+
+cq_expr <- expr_fc %>%
+  filter(condition %in% cq_conditions)
+
+## 7. Classification of altered genes
+
+cq_expr <- cq_expr %>%
+  mutate(
+    regulation = case_when(
+      fold_change_vs_G >= 2.0  ~ "Up",
+      fold_change_vs_G <= 0.5 ~ "Down",
+      TRUE ~ "Not_changed"
+    )
+  )
+
+## 8.TOTAL NUMBER OF ALTERED GENES
+
+resumo_genes_alterados <- cq_expr %>%
+  filter(regulation != "Not_changed") %>%
+  group_by(condition, regulation) %>%
+  summarise(n_genes = n_distinct(gene), .groups = "drop") %>%
+  pivot_wider(
+    names_from = regulation,
+    values_from = n_genes,
+    values_fill = 0
+  ) %>%
+  mutate(Total_alterados = Up + Down) %>%
+  arrange(condition)
+
+resumo_genes_alterados
+
+## 9. COMPLETE TABLE – ALL altered genes
+
+genes_alterados_todos <- cq_expr %>%
+  filter(regulation != "Not_changed") %>%
+  select(
+    gene,
+    condition,
+    regulation,
+    fold_change_vs_G,
+    log2FC
+  ) %>%
+  arrange(condition, desc(abs(log2FC)))
+
+genes_alterados_todos
+
+## 10. Top 10 genes most altered by condition
+
+top10_por_condicao <- genes_alterados_todos %>%
+  group_by(condition) %>%
+  slice_max(order_by = abs(log2FC), n = 10) %>%
+  ungroup()
+
+top10_por_condicao
+
+## 11. Plot of top 10 genes most altered by condition
+
+library(dplyr)
+library(ggplot2)
+
+top10_by_condition <- cq_expr %>%
+  filter(regulation != "Not_changed") %>%
+  group_by(condition) %>%
+  slice_max(order_by = abs(log2FC), n = 10) %>%
+  ungroup()
+
+# loop to generate a plot for each condition
+for (cond in unique(top10_by_condition$condition)) {
+  
+  df_plot <- top10_by_condition %>%
+    filter(condition == cond)
+  
+  p <- ggplot(
+    df_plot,
+    aes(
+      x = log2FC,
+      y = reorder(gene, log2FC),
+      fill = regulation
+    )
+  ) +
+    geom_col(width = 0.7) +
+    geom_vline(xintercept = 0, linetype = "dashed", color = "grey40") +
+    scale_fill_manual(
+      values = c(
+        "Up" = "#8E24AA",     
+        "Down" = "#CE93D8"    
+      )
+    ) +
+    theme_minimal(base_size = 14) +
+    theme(
+      axis.text.y = element_text(size = 11),
+      legend.position = "top"
+    ) +
+    labs(
+      title = paste("Top 10 genes mais alterados –", cond, "(vs controle G)"),
+      x = "log2(Fold Change)",
+      y = "Gene",
+      fill = "Regulação"
+    )
+  
+  print(p)
+}
+
+## 12. SHARED ALTERED GENES ACROSS CONDITIONS
+
+genes_compartilhados <- genes_alterados_todos %>%
+  group_by(gene) %>%
+  summarise(
+    n_conditions = n_distinct(condition),
+    conditions = paste(sort(unique(condition)), collapse = ", "),
+    .groups = "drop"
+  ) %>%
+  filter(n_conditions > 1) %>%
+  arrange(desc(n_conditions))
+
+genes_compartilhados
+
+
+library(ggplot2)
+
+top_genes_comp <- genes_compartilhados %>%
+  slice_max(n_conditions, n = 20) %>%
+  mutate(gene = factor(gene, levels = rev(gene)))
+
+ggplot(top_genes_comp,
+       aes(x = n_conditions, y = gene)) +
+  geom_col(fill = "#7A1FA2") +
+  theme_minimal(base_size = 14) +
+  labs(
+    title = "Genes mais frequentemente alterados sob CQ",
+    x = "Número de condições com alteração",
+    y = "Gene"
+  )
+
+## 13. HEATMAP – altered genes (selection by threshold, continuous visualization via log2FC)
+
+library(dplyr)
+library(tidyr)
+library(pheatmap)
+library(tibble)
+
+heatmap_status <- expr_fc %>%
+  filter(condition %in% cq_conditions) %>%
+  mutate(
+    status = case_when(
+      fold_change_vs_G >= 2.0 ~  1,   # Up ≥ 2x
+      fold_change_vs_G <= 0.5 ~ -1,   # Down ≤ 0.5x
+      TRUE                    ~  0
+    )
+  ) %>%
+  group_by(gene, condition) %>%
+  summarise(
+    status = mean(status, na.rm = TRUE),
+    log2FC = mean(log2FC, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    status = case_when(
+      status >  0 ~  1,
+      status <  0 ~ -1,
+      TRUE        ~  0
+    )
+  )
+top_genes <- heatmap_status %>%
+  pivot_wider(
+    names_from  = condition,
+    values_from = status,
+    values_fill = 0
+  ) %>%
+  mutate(
+    n_changes = rowSums(abs(across(-gene)))
+  ) %>%
+  filter(n_changes >= 1) %>%   # <<< chave para não zerar
+  arrange(desc(n_changes)) %>%
+  slice_head(n = 40) %>%
+  pull(gene)
+
+stopifnot(length(top_genes) > 0)
+mat_log2fc <- heatmap_status %>%
+  filter(gene %in% top_genes) %>%
+  select(gene, condition, log2FC) %>%
+  pivot_wider(
+    names_from  = condition,
+    values_from = log2FC,
+    values_fill = 0
+  ) %>%
+  column_to_rownames("gene") %>%
+  as.matrix()
+
+# checagem defensiva
+stopifnot(nrow(mat_log2fc) > 0)
+pheatmap(
+  mat_log2fc,
+  color = colorRampPalette(
+    c("#6A5D7B", "#EDE7F6", "#4A148C")
+  )(100),
+  breaks = seq(-2, 2, length.out = 101),
+  cluster_rows = FALSE,
+  cluster_cols = FALSE,
+  fontsize_row = 8,
+  fontsize_col = 12,
+  border_color = NA,
+  main = "Genes regulados sob pressão de CQ\n(Log2FC relativo ao controle G)"
+)
+
+
+## 14. GLOBAL PLOT – Control + CQ
+
+ggplot(
+  plot_df,
+  aes(x = condition, y = log2FC)
+) +
+  geom_boxplot(
+    fill = "#CE93D8",
+    outlier.alpha = 0.3,
+    outlier.size = 0.6
+  ) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey30") +
+  theme_minimal(base_size = 14) +
+  labs(
+    title = "Distribuição global do log2 Fold Change vs controle (G)",
+    x = "Condição",
+    y = "log2(Fold Change)"
+  )
