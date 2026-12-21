@@ -1,0 +1,15 @@
+# Which genes show differential expression between CQ and the control?
+res_CQ <- results(dds, contrast = c("treatment", "CQ", "control"))
+res_CQ[genes_interest, ]
+
+
+# Which genes show differential expression between 21D and 7D?
+
+dds_time <- dds[, dds$condition %in% c("7D", "21D")]
+dds_time$condition <- droplevels(dds_time$condition)
+
+design(dds_time) <- ~ stage + condition
+dds_time <- DESeq(dds_time)
+
+res_21_vs_7 <- results(dds_time, contrast = c("condition", "21D", "7D"))
+res_21_vs_7[genes_interest, ]
