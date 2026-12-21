@@ -1,0 +1,123 @@
+## Here, we will use the BAM files to create the DESeq2 object in order to begin the analyses ## 
+
+# Install BiocManager if you haven't already
+if (!require("BiocManager", quietly = TRUE)) {
+  install.packages("BiocManager")
+}
+
+# Install DESeq2
+BiocManager::install("DESeq2")
+BiocManager::install("edgeR") 
+BiocManager::install("limma")
+
+# To load it after installation
+library(DESeq2)
+library(edgeR)
+library(limma)
+
+library(ggplot2)
+library(pheatmap)
+library(ComplexHeatmap)
+library(EnhancedVolcano)
+
+# Loading and adjusting the data table
+
+counts <- read.table(
+  " ## Here your matrix count## ",
+  header = TRUE,
+  row.names = 1,
+  sep = "\t"
+)
+
+dim(counts)
+head(counts)
+colnames(counts)
+counts_raw <- counts[, -(1:5)]
+colnames(counts_raw)
+all(counts_raw == round(counts_raw))
+
+colnames(counts_raw) <- gsub( 
+  ".bam", "",
+  gsub("RNAseq_results.", "", colnames(counts_raw))
+)
+colnames(counts_raw) #Remove the extra characters from the names.
+
+
+library(dplyr)
+
+coldata <- data.frame(
+  sample = colnames(counts_raw)
+)
+
+coldata$condition <- case_when(
+  grepl("^FZ8WTLate", coldata$sample) ~ "Late", # my samples identification here. Change to yours.
+  grepl("^FZ8Ring", coldata$sample) ~ "Ring",
+  grepl("^FZ8WTG", coldata$sample) ~ "G",
+  grepl("^FZ8G$", coldata$sample) ~ "G",
+  grepl("14D", coldata$sample) ~ "14D",  
+  grepl("21D", coldata$sample) ~ "21D",
+  grepl("27D", coldata$sample) ~ "27D",
+  grepl("7D", coldata$sample) ~ "7D",
+  grepl("5Dsd", coldata$sample) ~ "5Dsd",
+  TRUE ~ NA_character_
+)
+
+coldata
+table(coldata$condition) ## separate by sample type - treated vs. untreated
+
+coldata$treatment <- case_when(
+  coldata$condition %in% c("Late","Ring","G") ~ "control",
+  coldata$condition %in% c("7D","14D","21D","27D") ~ "CQ",
+  coldata$condition == "5Dsd" ~ "CQ_withdraw"
+)
+
+table(coldata$treatment)  
+coldata$stage <- case_when(
+  coldata$condition == "Ring" ~ "ring",
+  coldata$condition == "Late" ~ "late",
+  TRUE ~ "mixed"
+)
+table(coldata$stage)  # separate by stage
+rownames(coldata) <- coldata$sample
+coldata$sample <- NULL
+
+all(colnames(counts_raw) == rownames(coldata))
+
+
+#create DESeq2 object
+
+
+library(DESeq2)
+
+dds <- DESeqDataSetFromMatrix(
+  countData = counts_raw,
+  colData = coldata,
+  design = ~ stage + treatment
+)
+
+
+table(coldata$condition)
+table(coldata$treatment)
+coldata[is.na(coldata$treatment), ]
+
+
+
+coldata$stage <- factor(coldata$stage,
+                        levels = c("ring", "mixed", "late"))
+
+coldata$treatment <- factor(coldata$treatment,
+                            levels = c("control", "CQ", "CQ_withdraw"))
+
+
+dds <- DESeqDataSetFromMatrix(
+  countData = counts_raw,
+  colData = coldata,
+  design = ~ stage + treatment
+)
+
+colData(dds)
+design(dds)
+
+dds <- DESeq(dds)
+saveRDS(dds, file = "Pk_bulk_CQ.rds")
+setwd("E:/TPA/Unifesp/Doutorado/Resultados/Transcriptoma CQ Pressure/Analises - Bioinfo") # Set your save directory
