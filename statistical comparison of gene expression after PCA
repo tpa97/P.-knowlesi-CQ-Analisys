@@ -13,3 +13,42 @@ dds_time <- DESeq(dds_time)
 
 res_21_vs_7 <- results(dds_time, contrast = c("condition", "21D", "7D"))
 res_21_vs_7[genes_interest, ]
+
+# monotonic statistic – does the expression increase over time?
+
+expr_df$time_numeric <- recode(
+  expr_df$condition,
+  "G" = 0,
+  "7D" = 7,
+  "14D" = 14,
+  "21D" = 21,
+  "27D" = 27,
+  "5Dsd" = 32
+) %>% as.numeric()
+
+# spearman 
+
+trend_results <- expr_df %>%
+  filter(gene %in% genes_interest, condition != "5Dsd") %>%
+  group_by(gene) %>%
+  summarise(
+    spearman_rho = cor(time_numeric, expression, method = "spearman"),
+    p_value = cor.test(time_numeric, expression, method = "spearman")$p.value
+  )
+
+trend_results
+
+# contraste especifico deseq2 - diz se sob com pressão e se cai ao tirar a cq 
+res_27_vs_7 <- results(
+  Pk.bulk,
+  contrast = c("condition", "27D", "G")
+)
+
+res_27_vs_7[genes_interest, ]
+
+res_5Dsd_vs_27D <- results(
+  Pk.bulk,
+  contrast = c("condition", "5Dsd", "27D")
+)
+
+res_5Dsd_vs_27D[genes_interest, ]
