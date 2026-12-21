@@ -25,11 +25,11 @@ heatmap_mat_filt <- heatmap_mat[rownames(heatmap_mat) %in% genes_interest, ]
 heatmap_z <- t(scale(t(heatmap_mat_filt)))
 
 
-# Remove genes with zero variance
+# 1. Remove genes with zero variance
 
 heatmap_mat <- heatmap_mat[apply(heatmap_mat, 1, var, na.rm = TRUE) > 0, ]
 
-## Heatmap of genes interest
+## 2. Heatmap of genes interest
 genes_interest <- c(
   "PKNH_0107600",  # crt
   "PKNH_1312700",  # hsp70
@@ -104,7 +104,7 @@ ggplot(pca_data, aes(PC1, PC2, color = pca_group)) +
     text = element_text(size = 12)
   )
 
-  ## gene-based PCA analysis
+  ## 3. gene-based PCA analysis
 
 genes_interest <- c(
   "PKNH_0107600",  # crt
