@@ -1,0 +1,55 @@
+library(DESeq2)
+library(dplyr)
+library(tibble)
+library(tidyr)
+
+# ============================
+# 1. Basic data
+# ============================
+
+dds <- Pk_bulk_noRing_noLate_conditionFixed # your object
+
+metadata <- as.data.frame(colData(dds))
+metadata$sample <- rownames(metadata)
+
+metadata$condition <- factor(
+  metadata$condition,
+  levels = c("G", "7D", "14D", "21D", "27D", "5Dsd")
+)
+
+# ============================
+# 2. Normalizes Counts 
+# ============================
+
+norm_counts <- counts(dds, normalized = TRUE)
+norm_df <- as.data.frame(norm_counts)
+norm_df$gene <- rownames(norm_df)
+
+# ============================
+# 3. Number of genes detected
+# ============================
+
+genes_detected <- norm_df %>%
+  pivot_longer(
+    cols = -gene,
+    names_to = "sample",
+    values_to = "count"
+  ) %>%
+  group_by(sample) %>%
+  summarise(
+    n_genes_detected = sum(count > 0),
+    mean_reads = mean(count),
+    .groups = "drop"
+  ) %>%
+  left_join(metadata, by = "sample")
+
+# Main result
+genes_detected
+
+
+library(openxlsx)  #### your repository 
+write.xlsx(
+  genes_detected,
+  file = "E:\\TPA\\Unifesp\\Doutorado\\Resultados\\Transcriptoma CQ Pressure\\Analises - Bioinfo\\summary_RNAseq_crt_CQ.xlsx",
+  rowNames = FALSE
+)
