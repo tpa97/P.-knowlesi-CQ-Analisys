@@ -1,0 +1,160 @@
+library(DESeq2)
+library(dplyr)
+library(tidyr)
+library(tibble)
+
+# ============================
+# 1. Preparation
+# ============================
+
+dds <- Your_object
+
+metadata <- as.data.frame(colData(dds)) %>%
+  rownames_to_column("sample")
+
+metadata$condition <- factor(
+  metadata$condition,
+  levels = c("G", "7D", "14D", "21D", "27D", "5Dsd")
+)
+
+# ============================
+# 2. VST
+# ============================
+
+vsd <- vst(dds, blind = FALSE)
+vst_df <- as.data.frame(assay(vsd)) %>%
+  rownames_to_column("gene")
+
+# ============================
+# 3. extract crt
+# ============================
+
+crt_gene <- "PKNH_0107600"
+
+crt_long <- vst_df %>%
+  filter(gene == crt_gene) %>%
+  pivot_longer(
+    cols = -gene,
+    names_to = "sample",
+    values_to = "expression"
+  ) %>%
+  left_join(metadata, by = "sample")
+
+# ============================
+# 4. Baseline (mean of crt on the control - in my case the sample G)
+# ============================
+
+crt_baseline <- crt_long %>%
+  filter(condition == "G") %>%
+  summarise(mean_G = mean(expression, na.rm = TRUE)) %>%
+  pull(mean_G)
+
+# ============================
+# 5. Fold change per sample ( do it for each sample) 
+# ============================
+
+crt_sample_fc <- crt_long %>%
+  mutate(
+    fold_change_vs_G = expression / crt_baseline
+  )
+
+crt_sample_fc
+
+
+# 6. avearge by condition
+
+crt_condition_fc <- crt_sample_fc %>%
+  group_by(condition) %>%
+  summarise(
+    mean_fc = mean(fold_change_vs_G, na.rm = TRUE),
+    sd_fc = sd(fold_change_vs_G, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+crt_condition_fc
+
+# 7. General
+
+crt_global_fc <- crt_sample_fc %>%
+  mutate(group = ifelse(condition == "G", "G", "CQ")) %>%
+  group_by(group) %>%
+  summarise(
+    mean_expr = mean(expression, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(names_from = group, values_from = mean_expr) %>%
+  mutate(
+    global_fold_change = CQ / G
+  )
+
+crt_global_fc
+
+
+# How many times is the CRT increased in each sample?
+
+crt_sample_fc <- crt_sample_fc %>%
+  select(sample, condition, treatment, fold_change_vs_G)
+
+crt_sample_fc
+
+write.xlsx(
+ crt_sample_fc,
+  file = "E:/TPA/Unifesp/Doutorado/Resultados/Transcriptoma CQ Pressure/Analises - Bioinfo/summary_crt_expression_CQ.xlsx",
+  rowNames = FALSE
+)
+
+
+# AVERAGE increase by condition
+
+crt_condition_fc <- crt_sample_fc %>%
+  group_by(condition) %>%
+  summarise(
+    mean_fc = mean(fold_change_vs_G, na.rm = TRUE),
+    sd_fc = sd(fold_change_vs_G, na.rm = TRUE),
+    n = n(),
+    .groups = "drop"
+  )
+
+crt_condition_fc
+
+                          # fold change plot by sample
+
+
+library(DESeq2)
+library(dplyr)
+library(tidyr)
+library(tibble)
+library(ggplot2)
+
+# ============================
+#PLOT
+# ============================
+
+ggplot(crt_fc, aes(
+  x = condition,
+  y = fold_change
+)) +
+  geom_hline(
+    yintercept = 1,
+    linetype = "dashed",
+    color = "grey40"
+  ) +
+  geom_point(
+    position = position_jitter(width = 0.15),
+    size = 3,
+    color = "purple"
+  ) +
+  geom_boxplot(
+    alpha = 0.25,
+    outlier.shape = NA,
+    fill = "purple"
+  ) +
+  labs(
+    title = "crt Fold change",
+    x = "Time of pressure",
+    y = "Fold change vs baseline (G)"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  )
