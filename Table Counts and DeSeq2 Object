@@ -1,16 +1,16 @@
 ## Here, we will use the BAM files to create the DESeq2 object in order to begin the analyses ## 
 
-# Install BiocManager if you haven't already
+# 1. Install BiocManager if you haven't already
 if (!require("BiocManager", quietly = TRUE)) {
   install.packages("BiocManager")
 }
 
-# Install DESeq2
+# 2. Install DESeq2
 BiocManager::install("DESeq2")
 BiocManager::install("edgeR") 
 BiocManager::install("limma")
 
-# To load it after installation
+# 3. To load it after installation
 library(DESeq2)
 library(edgeR)
 library(limma)
@@ -20,7 +20,7 @@ library(pheatmap)
 library(ComplexHeatmap)
 library(EnhancedVolcano)
 
-# Loading and adjusting the data table
+# 4. Loading and adjusting the data table
 
 counts <- read.table(
   " ## Here your matrix count## ",
@@ -84,7 +84,7 @@ coldata$sample <- NULL
 all(colnames(counts_raw) == rownames(coldata))
 
 
-#create DESeq2 object
+# 5. create DESeq2 object
 
 
 library(DESeq2)
